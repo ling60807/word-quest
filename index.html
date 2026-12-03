@@ -325,7 +325,7 @@ const PK_RULES={newWord:2, review:3, gameBase:1, gameCombo:4, mistakeCrack:5, pe
 function playerKey(id){return KEY+'__P__'+id}
 function playerById(id){for(let i=0;i<PLAYERS.length;i++){if(PLAYERS[i].id===id)return PLAYERS[i]}return PLAYERS[0]}
 function avatarInner(p){return p.avatar?'<img src="'+p.avatar+'" style="width:100%;height:100%;border-radius:50%;object-fit:cover" alt="'+p.name+'">':p.icon}
-function fresh(){return {points:0,pointLog:[],wordStat:{},mistakes:[],daily:{},settings:{newPerDay:10,reviewPerDay:5,sound:true},pkExtra:{}}}
+function fresh(){return {points:0,pointLog:[],wordStat:{},mistakes:[],daily:{},settings:{newPerDay:10,reviewPerDay:5,sound:true},pkExtra:{},lastStage:'primary',lastBook:'6A'}}
 let S=fresh();
 let CUR_PLAYER='';   // 当前选手 id
 function load(keepPlayer){
@@ -421,7 +421,9 @@ function newWords(n){
   const keys=Object.keys(S.wordStat).filter(k=>S.wordStat[k].seen>0);
   const out=[];
   // 从当前册起顺序找未学词
-  const books=Object.keys(LEXICON.primary).concat(Object.keys(LEXICON.junior));
+  const allBooks=Object.keys(LEXICON.primary).concat(Object.keys(LEXICON.junior));
+  // v2：今日计划优先当前册（选了初中册就不再总抽小学词）
+  const books=[BOOK].concat(allBooks.filter(b=>b!==BOOK));
   for(const bk of books){for(const w of flatBook(bk)){if(out.length>=n)break;if(!keys.includes(w._key))out.push(w)}if(out.length>=n)break}
   return out;
 }
@@ -568,7 +570,7 @@ function go(v){
   if(v==='home')renderHome();if(v==='study')renderStudy();if(v==='game')renderGameMenu();
   if(v==='mistakes')renderMistakes();if(v==='report')renderReport();if(v==='pk')renderPK();
 }
-function setStage(s){STAGE=s;document.querySelectorAll('#stageSeg button').forEach(b=>b.classList.toggle('on',b.dataset.stage===s));renderBookGrid()}
+function setStage(s){STAGE=s;S.lastStage=s;save();document.querySelectorAll('#stageSeg button').forEach(b=>b.classList.toggle('on',b.dataset.stage===s));renderBookGrid()}
 function bookMastery(bk){const arr=flatBook(bk);if(!arr.length)return{ok:0,total:0,pct:0};let ok=0;arr.forEach(w=>{if(stat(w._key).mastery>=3)ok++});return{ok,total:arr.length,pct:Math.round(ok/arr.length*100)}}
 function renderBookGrid(){
   const keys=STAGE==='primary'?['6A','6B']:['7A','7B','8A','8B','9'];
@@ -630,7 +632,7 @@ function initSelectors(){
   sel.innerHTML=Object.keys(LEXICON.primary).map(b=>`<option value="${b}">${bookName(b)}</option>`).join('')+Object.keys(LEXICON.junior).map(b=>`<option value="${b}">${bookName(b)}</option>`).join('');
   sel.value=BOOK;onSelBook();
 }
-function onSelBook(){BOOK=document.getElementById('selBook').value;UNIT=0;IDX=0;
+function onSelBook(){BOOK=document.getElementById('selBook').value;S.lastBook=BOOK;save();UNIT=0;IDX=0;
   const us=LEXICON.primary[BOOK]||LEXICON.junior[BOOK]||[];
   document.getElementById('selUnit').innerHTML=us.map((u,i)=>`<option value="${i}">${u.name}</option>`).join('');
   rebuildQueue();renderStudy()}
@@ -653,7 +655,7 @@ function renderLearn(w){flipped=false;
     <button class="speak" onclick="event.stopPropagation();speak('${esc(w.w)}')">🔊</button><div class="word">${esc(w.w)}</div>
     ${w.ph?`<div class="ph">${esc(w.ph)}</div>`:''}<div id="fcBack"><div class="hidden-cn">点击看中文意思</div></div></div>
     <div class="fc-actions"><button class="btn" onclick="prevWord()">← 上一个</button>
-    <button class="btn green" onclick="studyAnswer(true)">✓ 记住了</button><button class="btn red" onclick="studyAnswer(false)">✗ 没记住</button>
+    <button class="btn green" onclick="studyAnswerNext(true)">✓ 记住了</button><button class="btn red" onclick="studyAnswerNext(false)">✗ 没记住</button>
     <button class="btn" onclick="nextWord()">下一个 →</button></div>`}
 function flipCard(){const w=FOCUS?FOCUS.list[FOCUS.idx].w:curWord();if(!w)return;flipped=!flipped;
   document.getElementById('fcBack').innerHTML=flipped?`<div class="cn">${esc(w.cn)}</div>`:'<div class="hidden-cn">点击看中文意思</div>'}
@@ -670,6 +672,8 @@ function submitSpell(){const el=document.getElementById('spInput'),w=curWord();i
   if(normAns(a)===normAns(w.w)){fb.className='fb ok';fb.textContent='✅ 正确！';studyAnswer(true);setTimeout(()=>nextWord(),700)}
   else{fb.className='fb no';fb.textContent=`❌ 拼错，正确：${w.w}`;studyAnswer(false)}}
 function studyAnswer(ok){const w=curWord();if(!w)return;recordAnswer(w._key,ok);if(ok)sndCorrect();else sndWrong();addPoints(ok?PK_RULES.newWord:0,'背单词')}
+/* 修复：背单词页点「记住了/没记住」后自动前进并刷新进度条（v2） */
+function studyAnswerNext(ok){studyAnswer(ok);toast(ok?'✓ 记住了，下一个 →':'✗ 记入错词本，下一个 →');nextWord()}
 function prevWord(){IDX=(IDX-1+QUEUE.length)%QUEUE.length;renderStudy()}
 function nextWord(){IDX=(IDX+1)%QUEUE.length;renderStudy()}
 
@@ -1065,7 +1069,7 @@ function applyLexicon(data){
   return true;
 }
 function bootWithLexicon(){
-  try{ load();initSelectors();renderHome();renderPoints();renderPK(); }
+  try{ load();STAGE=S.lastStage||'primary';BOOK=S.lastBook||'6A';setStage(STAGE);initSelectors();renderHome();renderPoints();renderPK(); }
   catch(e){ var b=document.getElementById('studyBody'); if(b)b.innerHTML='<div class="empty">初始化失败：'+esc(e.message)+'</div>'; }
 }
 function showLexError(){
