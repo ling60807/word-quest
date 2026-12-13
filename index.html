@@ -255,17 +255,18 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
   <!-- PK榜 -->
   <section id="pk">
     <div class="card pk-hero"><div class="sec-title">🏆 小伙伴 PK 榜</div>
-      <div class="muted" style="color:#7a5a2a">👦👧 两个孩子各用各的设备打卡？点下方「生成战绩链接」发给对方，对方点开链接，你的分数就自动出现在他的榜单里——两台设备都能看到彼此的分！</div>
+      <div class="muted" style="color:#7a5a2a">✅ 已开启<strong>自动同步</strong>：两个孩子各用各的设备打卡，分数会自动上传到云端，打开这个页面就能看到彼此最新的分——不用发链接、不用做任何事。</div>
     </div>
     <div class="card"><div class="sec-title">📈 积分排行</div><div id="pkList"></div></div>
     <div class="card"><div class="sec-title">⭐ 分值规则</div><div id="pkRules"></div>
       <div class="muted" style="margin-top:10px">分数只按答对算，答错不扣星但会进错词本——鼓励大胆开口、认真复习。</div>
     </div>
-    <div class="card"><div class="sec-title">🔗 两台设备互看分数</div>
-      <div class="muted" style="margin-bottom:10px">怎么互看：① 每台设备点「📤 生成战绩链接」，把链接微信发给对方；② 对方点开链接，你的分数就自动并进他的榜单。同名选手取高分，不丢分。想让两台都看到彼此，两边各发一次链接即可。</div>
+    <div class="card"><div class="sec-title">☁️ 自动同步状态</div>
+      <div class="muted" style="margin-bottom:10px">分数在每次打卡后自动上传，打开页面自动拉取。同名选手取高分，绝不丢分。<br>下面按钮是<strong>备用</strong>：万一网络不好没同步上，可手动生成链接发给对方应急。</div>
       <textarea class="code-box" id="pkCodeIn" placeholder="点「生成战绩链接」后链接出现在这里；或粘贴对方发来的链接"></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-        <button class="btn primary sm" onclick="sharePKLink()">📤 生成战绩链接</button>
+        <button class="btn sm" onclick="cloudSync()">🔄 立即刷新云端分数</button>
+        <button class="btn primary sm" onclick="sharePKLink()">📤 生成战绩链接(备用)</button>
         <button class="btn sm" onclick="importPKCode()">⬆ 导入对方链接</button>
         <button class="btn sm" onclick="switchPlayerPrompt()">🔄 切换选手</button>
       </div>
@@ -529,7 +530,7 @@ function toggleSound(){
   parentPanel();
 }
 /* ============ 积分 / 发音 / 工具 ============ */
-function addPoints(n,reason){S.points+=n;S.pointLog.push({t:Date.now(),d:today(),n:n,reason:reason,p:CUR_PLAYER});save();renderPoints();if(VIEW==='pk')renderPK()}
+function addPoints(n,reason){S.points+=n;S.pointLog.push({t:Date.now(),d:today(),n:n,reason:reason,p:CUR_PLAYER});save();renderPoints();if(VIEW==='pk')renderPK();cloudPush(true)}
 function renderPoints(){document.getElementById('hdPoints').textContent=S.points}
 var _au=null,_speakToken=0;
 function _speakFallback(text){
@@ -568,7 +569,7 @@ function go(v){
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===v));
   window.scrollTo({top:0,behavior:'smooth'});
   if(v==='home')renderHome();if(v==='study')renderStudy();if(v==='game')renderGameMenu();
-  if(v==='mistakes')renderMistakes();if(v==='report')renderReport();if(v==='pk')renderPK();
+  if(v==='mistakes')renderMistakes();if(v==='report')renderReport();if(v==='pk'){renderPK();cloudSync()};
 }
 function setStage(s){STAGE=s;S.lastStage=s;save();document.querySelectorAll('#stageSeg button').forEach(b=>b.classList.toggle('on',b.dataset.stage===s));renderBookGrid()}
 function bookMastery(bk){const arr=flatBook(bk);if(!arr.length)return{ok:0,total:0,pct:0};let ok=0;arr.forEach(w=>{if(stat(w._key).mastery>=3)ok++});return{ok,total:arr.length,pct:Math.round(ok/arr.length*100)}}
@@ -976,6 +977,63 @@ function parentPanel(){
 function exportData(){const blob=new Blob([JSON.stringify(S,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='英语单词闯关记-'+today()+'.json';a.click();toast('已导出')}
 
 
+/* ============ v4：云端自动同步（Supabase，两台设备自动看到彼此分数） ============ */
+var SB_URL='https://ptqgsinuosxiixrxwqdt.supabase.co/rest/v1';
+var SB_KEY='sb_publishable_O3KyCiRfqh1eX1c76XQTjQ_MsW2sx30';
+var SB_ON=true, SB_BUSY=false, SB_LAST_PUSH=0;
+function sbHeaders(extra){
+  var h={'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'};
+  if(extra)for(var k in extra)h[k]=extra[k];
+  return h;
+}
+/* 把本机所有选手分数上传云端（upsert，按 id 取新） */
+function cloudPush(force){
+  if(!SB_ON||SB_BUSY)return;
+  var now=Date.now();
+  if(!force&&now-SB_LAST_PUSH<1500)return;   // 防抖：1.5秒内只传一次
+  SB_LAST_PUSH=now;SB_BUSY=true;
+  var rows=collectPK().map(function(r){return {id:r.id,name:r.name,points:r.points,updated_at:new Date().toISOString()}});
+  try{
+    fetch(SB_URL+'/pk_scores?on_conflict=id',{method:'POST',headers:sbHeaders(),body:JSON.stringify(rows)})
+      .then(function(resp){if(!resp.ok)throw new Error('push '+resp.status)})
+      .catch(function(){});
+  }catch(e){}
+  finally{SB_BUSY=false}
+}
+/* 从云端拉取分数并合并到本机（同名取高分，绝不丢分） */
+function cloudPull(cb){
+  if(!SB_ON){if(cb)cb(0);return}
+  try{
+    fetch(SB_URL+'/pk_scores?select=id,name,points,updated_at',{method:'GET',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}})
+      .then(function(resp){if(!resp.ok)throw new Error('pull '+resp.status);return resp.json()})
+      .then(function(rows){
+        var updated=0;
+        (rows||[]).forEach(function(row){
+          if(!row||typeof row.points!=='number')return;
+          var p=PLAYERS.filter(function(x){return x.id===row.id})[0];
+          if(!p)return;
+          var key=playerKey(p.id),raw=null;try{raw=localStorage.getItem(key)}catch(e){}
+          var cur=null;try{if(raw)cur=JSON.parse(raw)}catch(e){}
+          if(row.points>((cur&&cur.points)||0)){
+            var data=cur||fresh();data.points=row.points;
+            try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}
+            updated++;
+          }
+        });
+        if(updated){try{renderPK();renderPoints()}catch(e){}}
+        if(cb)cb(updated);
+      })
+      .catch(function(){if(cb)cb(0)});
+  }catch(e){if(cb)cb(0)}
+}
+/* 页面打开/进入PK页时自动拉取；有更新后顺手把合并结果回传云端 */
+function cloudSync(){
+  cloudPull(function(updated){
+    // 拉取完成后，把合并后的本机全部分数回传云端（保证先拉后传，绝不覆盖高分）
+    cloudPush(true);
+  });
+}
+
 /* ============ PK 模式逻辑 ============ */
 function renderPoints(){
   var el=document.getElementById('hdPoints');if(el)el.textContent=S.points;
@@ -1116,7 +1174,7 @@ function applyLexicon(data){
   return true;
 }
 function bootWithLexicon(){
-  try{ load();STAGE=S.lastStage||'primary';BOOK=S.lastBook||'6A';setStage(STAGE);initSelectors();renderHome();renderPoints();renderPK();autoImportPKFromURL(); }
+  try{ load();STAGE=S.lastStage||'primary';BOOK=S.lastBook||'6A';setStage(STAGE);initSelectors();renderHome();renderPoints();renderPK();autoImportPKFromURL();cloudSync(); }
   catch(e){ var b=document.getElementById('studyBody'); if(b)b.innerHTML='<div class="empty">初始化失败：'+esc(e.message)+'</div>'; }
 }
 function showLexError(){
