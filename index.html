@@ -184,7 +184,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
       </div>
       <div class="task-row">
         <div class="task-ic">🔁</div>
-        <div class="task-main"><div class="task-name">到期复习 <span id="thDueCnt"></span> 个</div><div class="task-num" id="thRevNum"></div><div class="bar"><i id="thRevBar" style="width:0%"></i></div></div>
+        <div class="task-main"><div class="task-name">今日复习 <span id="thDueCnt"></span> 个</div><div class="task-num" id="thRevNum"></div><div class="bar"><i id="thRevBar" style="width:0%"></i></div></div>
       </div>
       <div style="margin-top:14px;text-align:center"><button class="big-btn" onclick="startFocus()">▶ 开始今日计划</button></div>
       <div class="tip">💡 打开 → 背完今天的量 → 关掉。复习由艾宾浩斯曲线自动安排到期，不用自己挑。</div>
@@ -255,18 +255,18 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
   <!-- PK榜 -->
   <section id="pk">
     <div class="card pk-hero"><div class="sec-title">🏆 小伙伴 PK 榜</div>
-      <div class="muted" style="color:#7a5a2a">目前是你设备上 5 位小伙伴的成绩。各自打卡后，可导出「PK 数据码」汇总到一台设备排名。</div>
+      <div class="muted" style="color:#7a5a2a">👦👧 两个孩子各用各的设备打卡？点下方「生成战绩链接」发给对方，对方点开链接，你的分数就自动出现在他的榜单里——两台设备都能看到彼此的分！</div>
     </div>
     <div class="card"><div class="sec-title">📈 积分排行</div><div id="pkList"></div></div>
     <div class="card"><div class="sec-title">⭐ 分值规则</div><div id="pkRules"></div>
       <div class="muted" style="margin-top:10px">分数只按答对算，答错不扣星但会进错词本——鼓励大胆开口、认真复习。</div>
     </div>
-    <div class="card"><div class="sec-title">🔗 汇总 multiplayer 数据</div>
-      <div class="muted" style="margin-bottom:10px">把每台设备导出的 PK 数据码粘贴进来，可把成绩合并到本机（同名选手取分数较高的一份，不会丢分）。</div>
-      <textarea class="code-box" id="pkCodeIn" placeholder="在这里粘贴 PK 数据码…"></textarea>
+    <div class="card"><div class="sec-title">🔗 两台设备互看分数</div>
+      <div class="muted" style="margin-bottom:10px">怎么互看：① 每台设备点「📤 生成战绩链接」，把链接微信发给对方；② 对方点开链接，你的分数就自动并进他的榜单。同名选手取高分，不丢分。想让两台都看到彼此，两边各发一次链接即可。</div>
+      <textarea class="code-box" id="pkCodeIn" placeholder="点「生成战绩链接」后链接出现在这里；或粘贴对方发来的链接"></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-        <button class="btn primary sm" onclick="importPKCode()">⬆ 合并数据码</button>
-        <button class="btn sm" onclick="exportPKCode()">⬇ 复制本机PK码</button>
+        <button class="btn primary sm" onclick="sharePKLink()">📤 生成战绩链接</button>
+        <button class="btn sm" onclick="importPKCode()">⬆ 导入对方链接</button>
         <button class="btn sm" onclick="switchPlayerPrompt()">🔄 切换选手</button>
       </div>
       <div id="pkCodeMsg" class="muted" style="margin-top:8px"></div>
@@ -583,9 +583,11 @@ function renderHome(){
   const rec=todayRec(),due=dueWords();
   document.getElementById('thNewNum').textContent=`已背 ${rec.newDone.length} / ${S.settings.newPerDay}`;
   document.getElementById('thNewBar').style.width=Math.min(100,rec.newDone.length/S.settings.newPerDay*100)+'%';
-  document.getElementById('thDueCnt').textContent=due.length;
-  document.getElementById('thRevNum').textContent=`已复习 ${rec.revDone.length} 个`;
-  document.getElementById('thRevBar').style.width=(due.length?Math.min(100,rec.revDone.length/due.length*100):0)+'%';
+  var revPlan=Math.min(due.length,S.settings.reviewPerDay);
+  var revDone=Math.min(rec.revDone.length,revPlan);
+  document.getElementById('thDueCnt').textContent=revPlan;
+  document.getElementById('thRevNum').textContent=`已复习 ${revDone} / ${revPlan}`;
+  document.getElementById('thRevBar').style.width=(revPlan?Math.min(100,revDone/revPlan*100):0)+'%';
   var si=streakInfo();var se=document.getElementById('streakBar');if(se)se.innerHTML='🔥 连续打卡 <b>'+si.streak+'</b> 天 · 累计 '+si.total+' 天';
 }
 function openBook(bk){document.getElementById('selBook').value=bk;onSelBook();FOCUS=null;go('study')}
@@ -1020,6 +1022,63 @@ function openPlayerPicker(){
   showModal(html);
 }
 function switchPlayerPrompt(){openPlayerPicker()}
+/* v3：一键战绩链接（两台设备互看分数，无需云端） */
+function buildPKCode(){
+  var rows=collectPK(),payload={v:1,date:today(),scores:{},names:{}};
+  rows.forEach(function(r){payload.scores[r.id]=r.points;payload.names[r.id]=r.name});
+  return btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+}
+function sharePKLink(){
+  var code=buildPKCode();
+  var link=location.origin+location.pathname+'?pk='+encodeURIComponent(code);
+  var box=document.getElementById('pkCodeIn');if(box){box.value=link;try{box.select()}catch(e){}}
+  var copied=false;
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(link);copied=true}}catch(e){}
+  if(!copied){var ta=document.getElementById('pkCodeIn');if(ta){ta.focus();ta.select();try{copied=document.execCommand('copy')}catch(e){}}}
+  var msg=document.getElementById('pkCodeMsg');
+  if(msg)msg.textContent=copied?'✅ 战绩链接已复制，微信发给对方，他点开就能看到你的分数！':'✅ 战绩链接已生成在上方框里，长按复制发微信给对方。';
+  toast(copied?'✅ 战绩链接已复制':'✅ 链接已生成，见输入框');
+  return link;
+}
+function mergePKPayload(payload){
+  if(!payload||payload.v!==1||!payload.scores)return {merged:0,updated:0};
+  var merged=0,updated=0;
+  PLAYERS.forEach(function(p){
+    var incoming=payload.scores[p.id];
+    if(typeof incoming!=='number')return;
+    var key=playerKey(p.id),raw=null;try{raw=localStorage.getItem(key)}catch(e){}
+    var cur=null;try{if(raw)cur=JSON.parse(raw)}catch(e){}
+    if(incoming>((cur&&cur.points)||0)){
+      var data=cur||fresh();data.points=incoming;
+      try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}
+      updated++;
+    }
+    merged++;
+  });
+  return {merged:merged,updated:updated};
+}
+function extractPKCode(text){
+  if(!text)return '';
+  var s=String(text).trim();
+  var m=s.match(/[?&]pk=([^&#]+)/);
+  if(m){try{return decodeURIComponent(m[1])}catch(e){return m[1]}}
+  return s;
+}
+function decodePKCode(code){
+  return JSON.parse(decodeURIComponent(escape(atob(code))));
+}
+function autoImportPKFromURL(){
+  try{
+    var m=location.search.match(/[?&]pk=([^&#]+)/);
+    if(!m)return;
+    var payload=decodePKCode(decodeURIComponent(m[1]));
+    var r=mergePKPayload(payload);
+    // 清掉URL参数，避免刷新重复导入
+    try{history.replaceState({},'',location.pathname)}catch(e){}
+    try{renderPK();renderPoints()}catch(e){}
+    setTimeout(function(){toast('✅ 已收到对方战绩：更新 '+r.updated+' 位小伙伴，PK榜已刷新')},500);
+  }catch(e){}
+}
 function exportPKCode(){
   var rows=collectPK();
   var payload={v:1,date:today(),scores:{}};
@@ -1034,28 +1093,16 @@ function exportPKCode(){
 function importPKCode(){
   var box=document.getElementById('pkCodeIn');
   var msg=document.getElementById('pkCodeMsg');
-  if(!box||!box.value.trim()){if(msg)msg.textContent='请先粘贴 PK 数据码';return}
+  if(!box||!box.value.trim()){if(msg)msg.textContent='请先粘贴对方发来的战绩链接';return}
   try{
-    var payload=JSON.parse(decodeURIComponent(escape(atob(box.value.trim()))));
+    var payload=decodePKCode(extractPKCode(box.value));
     if(!payload||payload.v!==1||!payload.scores){throw new Error('格式不对')}
-    var merged=0,updated=0;
-    PLAYERS.forEach(function(p){
-      var incoming=payload.scores[p.id];
-      if(typeof incoming!=='number')return;
-      var key=playerKey(p.id);
-      var raw=null;try{raw=localStorage.getItem(key)}catch(e){}
-      var cur=null;try{if(raw)cur=JSON.parse(raw)}catch(e){}
-      if(incoming>(cur&&cur.points||0)){
-        var data=cur||fresh();data.points=incoming;
-        localStorage.setItem(key,JSON.stringify(data));
-        updated++;
-      }
-      merged++;
-    });
+    var r=mergePKPayload(payload);
     renderPK();renderPoints();
-    if(msg)msg.textContent='✅ 合并完成：读取 '+merged+' 人，更新 '+updated+' 人。PK 榜已刷新。';
+    if(msg)msg.textContent='✅ 导入成功：读取 '+r.merged+' 人，更新 '+r.updated+' 人。PK 榜已刷新，快看看对方的分！';
+    toast('✅ 对方战绩已导入，PK榜刷新');
   }catch(e){
-    if(msg)msg.textContent='❌ 数据码无法识别，请确认复制完整（含开头和结尾）。';
+    if(msg)msg.textContent='❌ 链接无法识别，请确认复制完整（整段链接）。';
   }
 }
 
@@ -1069,7 +1116,7 @@ function applyLexicon(data){
   return true;
 }
 function bootWithLexicon(){
-  try{ load();STAGE=S.lastStage||'primary';BOOK=S.lastBook||'6A';setStage(STAGE);initSelectors();renderHome();renderPoints();renderPK(); }
+  try{ load();STAGE=S.lastStage||'primary';BOOK=S.lastBook||'6A';setStage(STAGE);initSelectors();renderHome();renderPoints();renderPK();autoImportPKFromURL(); }
   catch(e){ var b=document.getElementById('studyBody'); if(b)b.innerHTML='<div class="empty">初始化失败：'+esc(e.message)+'</div>'; }
 }
 function showLexError(){
